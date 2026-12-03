@@ -1,0 +1,2 @@
+# Optional, pure Python, MIT; no system packages or GLib required.
+dbus-fast==5.2.0

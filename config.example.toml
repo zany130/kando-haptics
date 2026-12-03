@@ -1,12 +1,141 @@
-device_name = "MX Master 4"
-min_interval_ms = 45
-max_age_ms = 180
+# Existing top-level device_name/min_interval_ms/max_age_ms/transport/ipc_info
+# and [effects] files still work. Do not specify an option in both formats.
+# New integrations are OFF by default. Restart the service after edits.
+
+[hardware]
+device_name = "MX Master 4" # Exact device name; receiver/slot/feature are discovered.
+
+[playback]
+min_interval_ms = 45 # Global gap AFTER acknowledgment, 20..1000 ms.
+max_age_ms = 180     # Default Kando event lifetime, 20..2000 ms.
+
+[kando]
+enabled = true
+transport = "auto" # auto, direct, flatpak. auto handles private Flatpak networking.
 # ipc_info = "/absolute/path/to/kando/ipc-info.json"
 
-[effects]
-openMenu = "subtle-collision"
-hoverButton = "subtle-collision"
-hoverSubmenu = "subtle-collision"
-openSubmenu = "sharp-state-change"
-selectButton = "sharp-state-change"
-closeMenu = "off"
+# Event options below apply to ALL Kando, notification, and KDE event rules:
+# enabled: true/false
+# waveform: name or numeric ID from `probe` (no silent substitution)
+# OR pattern: 1..8 {waveform=..., delay_ms=...} pulses; do not use both.
+#   First delay must be zero. Later delays follow the previous acknowledgment.
+#   delay_ms: 0..2000. Total delays must fit in max_age_ms.
+# cooldown_ms: 0..60000, per source/event/application (Kando has no app identity).
+# priority: 0..100, higher interrupts lower between hardware commands.
+# max_age_ms: 20..10000, lifetime of ENTIRE pattern from event arrival.
+# exclude_apps: exact, case-insensitive app IDs; empty permits all apps.
+# Application filtering isn't applicable to Kando: its API exposes no app ID.
+# Up to one pending event per source and one active pattern are retained.
+# Preempted patterns are discarded, never resumed. Unsupported patterns are skipped.
+
+[kando.events.openMenu]
+enabled = true
+waveform = "subtle-collision"
+cooldown_ms = 0
+priority = 70
+max_age_ms = 180
+
+[kando.events.hoverButton]
+enabled = true
+waveform = "subtle-collision"
+
+[kando.events.hoverSubmenu]
+enabled = true
+waveform = "subtle-collision"
+
+[kando.events.openSubmenu]
+enabled = true
+waveform = "sharp-state-change"
+
+[kando.events.selectButton]
+enabled = true
+waveform = "sharp-state-change"
+priority = 80
+
+[kando.events.closeMenu]
+enabled = false
+[kando.events.closeSubmenu]
+enabled = false
+[kando.events.hoverParent]
+enabled = false
+[kando.events.hoverCenter]
+enabled = false
+[kando.events.activateMenu]
+enabled = false
+
+[notifications]
+enabled = false # Requires requirements-desktop.txt and KDE NotificationManager.
+respect_dnd = true # Unknown DND state is silent. No critical-notification bypass.
+ignore_replacements = true # Updates to existing notifications don't repeat haptics.
+allow_apps = [] # Nonempty: ONLY these IDs. Blocklist always wins.
+block_apps = [] # Example: ["org.kde.spectacle"]
+burst_cooldown_ms = 500 # Global notification burst limit, including different apps.
+# Identity uses the desktop-entry hint if present; otherwise the app name.
+# Exact case-insensitive matching. No glob/regex rules and no body/title matching.
+
+[notifications.default]
+enabled = true
+waveform = "happy-alert"
+cooldown_ms = 1000
+priority = 20
+max_age_ms = 1500
+exclude_apps = []
+
+# Precedence: application rule > urgency rule > default. Overrides inherit DEFAULT,
+# not one another. Disabled/excluded app rules do not fall back to urgency.
+[notifications.urgency.low]
+waveform = "subtle-collision"
+[notifications.urgency.normal]
+waveform = "happy-alert"
+[notifications.urgency.critical]
+pattern = [
+  { waveform = "sharp-state-change", delay_ms = 0 },
+  { waveform = "sharp-state-change", delay_ms = 180 },
+]
+priority = 25 # Still below Kando by default.
+
+# Replace this example app ID with a real desktop-entry/app name when wanted.
+[notifications.apps."example.app"]
+pattern = [
+  { waveform = "subtle-collision", delay_ms = 0 },
+  { waveform = "completed", delay_ms = 150 },
+]
+cooldown_ms = 1500
+max_age_ms = 1500
+
+[kde]
+enabled = false # Also requires enabling each desired event below.
+exclude_apps = ["kando", "menu.kando.kando"] # Ignore menu overlay focus hops.
+# No installation into KWin settings: a temporary, named script is loaded at
+# daemon startup and unloaded at shutdown. No titles or window coordinates sent.
+# All KDE events inherit: waveform=subtle-collision, cooldown=120, priority=40,
+# max_age=250. All eight event switches default OFF.
+
+[kde.events.window_focus]
+enabled = false # Same-app window changes, or any window if app switching is off.
+waveform = "subtle-collision"
+cooldown_ms = 120
+priority = 40
+max_age_ms = 250
+exclude_apps = []
+
+[kde.events.application_switch]
+enabled = false # Different app ID; wins over window_focus, never emits both.
+waveform = "sharp-state-change"
+
+[kde.events.monitor_switch]
+enabled = false # Pointer crosses output boundary, not moving a window to a monitor.
+cooldown_ms = 200
+
+[kde.events.desktop_switch]
+enabled = false # Active virtual desktop changes; no desktop names collected.
+cooldown_ms = 200
+
+[kde.events.tile]
+enabled = false # KWin tile association changes (quick snap/custom tile).
+[kde.events.untile]
+enabled = false # Leaves tiling; free-form resizing/moving isn't an event.
+[kde.events.maximize]
+enabled = false # Horizontal, vertical, or full maximization state changes.
+[kde.events.restore]
+enabled = false # Returns to unmaximized; not restoration from minimize.

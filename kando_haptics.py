@@ -15,44 +15,8 @@ import time
 import tomllib
 
 LOG = logging.getLogger('kando-haptics')
-INTERACTIONS = {'openMenu', 'openSubmenu', 'closeMenu', 'closeSubmenu',
-                'hoverParent', 'hoverCenter', 'hoverButton', 'hoverSubmenu',
-                'selectButton', 'activateMenu'}
-EFFECTS = dict(enumerate(('sharp-state-change', 'damp-state-change', 'sharp-collision',
-    'damp-collision', 'subtle-collision', 'happy-alert', 'angry-alert', 'completed',
-    'square', 'wave', 'firework', 'mad', 'knock', 'jingle', 'ringing')))
-EFFECTS[27] = 'whisper-collision'
-DEFAULT_EFFECTS = {'openMenu': 4, 'hoverButton': 4, 'hoverSubmenu': 4,
-                   'openSubmenu': 0, 'selectButton': 0}
-
-
-def effect_id(value):
-    if type(value) is int and value in EFFECTS:
-        return value
-    if isinstance(value, str) and value.lower().replace('_', '-').replace(' ', '-') in EFFECTS.values():
-        return next(k for k, v in EFFECTS.items() if v == value.lower().replace('_', '-').replace(' ', '-'))
-    raise ValueError(f'Unknown effect: {value!r}')
-
-
-def config(path=None):
-    cfg = {'device_name': 'MX Master 4', 'min_interval_ms': 45,
-           'max_age_ms': 180, 'transport': 'auto', 'effects': DEFAULT_EFFECTS.copy()}
-    if path:
-        data = tomllib.loads(Path(path).read_text())
-        if set(data) - set(cfg) - {'ipc_info'}:
-            raise ValueError('Unknown configuration key')
-        cfg.update(data)
-    if cfg['transport'] not in ('auto', 'direct', 'flatpak'):
-        raise ValueError('transport must be auto, direct, or flatpak')
-    for key, low, high in [('min_interval_ms', 20, 1000), ('max_age_ms', 20, 2000)]:
-        if type(cfg[key]) is not int or not low <= cfg[key] <= high:
-            raise ValueError(f'{key} must be an integer in {low}..{high}')
-    if not isinstance(cfg['device_name'], str) or not cfg['device_name']:
-        raise ValueError('device_name must be a nonempty string')
-    if not isinstance(cfg['effects'], dict) or set(cfg['effects']) - INTERACTIONS:
-        raise ValueError('Unknown interaction in effects')
-    cfg['effects'] = {k: effect_id(v) for k, v in cfg['effects'].items() if v != 'off'}
-    return cfg
+from haptics_config import INTERACTIONS, EFFECTS, DEFAULT_EFFECTS, effect_id, config
+from haptics_scheduler import Scheduler
 
 
 def ipc_uri(path=None):
@@ -350,82 +314,106 @@ async def blocking(function, *args):
 
 
 class Bridge:
-    def __init__(self, cfg):
+    def __init__(self, cfg, dry_run=False):
         self.cfg = cfg
         self.gate = Gate(cfg)
-        self.queue = asyncio.Queue(maxsize=1)
-        self.ready = False
+        self.scheduler = Scheduler(cfg['min_interval_ms'])
+        self.ready = dry_run
+        self.dry_run = dry_run
+
+    def submit(self, source, name, rule, app=''):
+        if not self.ready:
+            return False
+        return self.scheduler.submit(source, name, rule, app)
 
     def receive(self, item):
         if item is None:
             self.gate.last = None
-            if not self.queue.empty():
-                self.queue.get_nowait()
+            self.scheduler.clear('kando')
             return
-        effect = self.gate.accept(item)
-        if effect is None or not self.ready:
+        # Gate duplicate interactions independently of whether their rule is enabled.
+        previous = self.gate.last
+        self.gate.accept(item)
+        if previous == item and item[0] != 'openMenu':
             return
-        # Keep at most one pending event. Selection wins over incidental hover.
-        priority = 1 if item[0] == 'selectButton' else 0
-        pending = (time.monotonic(), effect, priority)
-        if self.queue.full():
-            old = self.queue.get_nowait()
-            if old[2] > priority and time.monotonic() - old[0] < self.cfg['max_age_ms']/1000:
-                pending = old
-        self.queue.put_nowait(pending)
+        self.submit('kando', item[0], self.cfg['kando_rules'][item[0]])
 
     async def worker(self):
         hid = None
-        last_play = 0
         last_check = 0
+        warned = set()
         try:
             while True:
-                if hid is None:
+                if hid is None and not self.dry_run:
                     self.ready = False
                     try:
                         hid = await blocking(discover, self.cfg['device_name'])
                         LOG.info('Found %s at %s slot %s feature 0x%02x', hid.name, hid.path, hid.slot, hid.feature)
                         self.ready = True
                         last_check = time.monotonic()
+                        warned.clear()
                     except OSError as exc:
                         LOG.warning('%s; retry in 3s', exc)
                         await asyncio.sleep(3)
                         continue
                 try:
-                    try:
-                        pending = await asyncio.wait_for(self.queue.get(), timeout=2)
-                    except asyncio.TimeoutError:
-                        pending = None
-                    # Periodically verify name and resolve the feature again, also after idle.
-                    if time.monotonic() - last_check >= 2:
-                        if not await blocking(hid.bind, hid.slot, self.cfg['device_name']):
-                            raise OSError('Device identity changed')
-                        last_check = time.monotonic()
-                    if pending is None:
+                    # Do not hold a selected pattern across a sleep or HID identity query.
+                    # Re-select afterward so newer high-priority input can preempt it.
+                    self.scheduler.changed.clear()
+                    job, delay = self.scheduler.next()
+                    if job is None or delay > 0:
+                        timeout = min(delay, 2) if job else 2
+                        try:
+                            await asyncio.wait_for(self.scheduler.changed.wait(), timeout)
+                        except asyncio.TimeoutError:
+                            pass
+                        if hid and time.monotonic() - last_check >= 2:
+                            if not await blocking(hid.bind, hid.slot, self.cfg['device_name']):
+                                raise OSError('Device identity changed')
+                            last_check = time.monotonic()
                         continue
-                    await asyncio.sleep(max(0, last_play + self.cfg['min_interval_ms']/1000 - time.monotonic()))
-                    if time.monotonic() - pending[0] > self.cfg['max_age_ms']/1000:
-                        continue
-                    if not hid.mask & (1 << pending[1]):
-                        LOG.warning('Skipping unsupported effect %s', pending[1])
-                        continue
-                    latency = await blocking(hid.play, pending[1])
-                    last_play = time.monotonic()
-                    LOG.info('Effect %s acknowledged in %.1f ms', pending[1], latency)
+                    if hid:
+                        unsupported = tuple(effect for effect, _ in job.rule.pulses if not hid.mask & (1 << effect))
+                        if unsupported:
+                            key = job.source, job.event, unsupported
+                            if key not in warned:
+                                LOG.warning('Skipping %s.%s: unsupported waveform IDs %s', *key)
+                                warned.add(key)
+                            self.scheduler.active = None
+                            continue
+                    effect = job.rule.pulses[job.index][0]
+                    if self.dry_run:
+                        LOG.info('Dry run: %s.%s waveform %s', job.source, job.event, effect)
+                    else:
+                        latency = await blocking(hid.play, effect)
+                        LOG.info('%s.%s waveform %s acknowledged in %.1f ms', job.source, job.event, effect, latency)
+                    self.scheduler.finish(job)
                 except OSError as exc:
                     LOG.warning('Receiver lost: %s; rediscovering (no playback retry)', exc)
                     self.ready = False
                     hid.close()
                     hid = None
-                    self.receive(None)
+                    self.scheduler.clear()
+                    self.gate.last = None
         finally:
             self.ready = False
+            self.scheduler.clear()
             if hid:
                 hid.close()
 
     async def run(self):
+        from desktop_bus import supervise, watch_kde, watch_notifications
         async with asyncio.TaskGroup() as tasks:
-            tasks.create_task(observe(self.cfg, self.receive))
+            if self.cfg['kando_enabled']:
+                tasks.create_task(supervise('kando',
+                    lambda cfg, submit, clear: observe(cfg, self.receive),
+                    self.cfg, self.submit, self.scheduler.clear))
+            if self.cfg['notifications']['enabled']:
+                tasks.create_task(supervise('notifications', watch_notifications,
+                    self.cfg['notifications'], self.submit, self.scheduler.clear))
+            if self.cfg['kde']['enabled']:
+                tasks.create_task(supervise('kde', watch_kde, self.cfg['kde'],
+                    self.submit, self.scheduler.clear))
             tasks.create_task(self.worker())
 
 
@@ -450,12 +438,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path)
     parser.add_argument('--seconds', type=float, help='Stop run/observe after this many seconds')
-    parser.add_argument('command', choices=['run', 'observe', 'probe', 'play'])
+    parser.add_argument('--dry-run', action='store_true', help='Observe and schedule without opening HID devices')
+    parser.add_argument('command', choices=['run', 'observe', 'probe', 'play', 'check-config'])
     parser.add_argument('--effect', default='sharp-state-change')
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     try:
         cfg = config(args.config)
+        if args.command == 'check-config':
+            print('Configuration valid')
+            return 0
+        if args.dry_run and args.command != 'run':
+            raise ValueError('--dry-run is only supported with run')
         if args.command in ('probe', 'play'):
             with singleton():
                 hid = discover(cfg['device_name'])
@@ -471,7 +465,7 @@ def main():
                 task = asyncio.current_task()
                 loop = asyncio.get_running_loop()
                 loop.add_signal_handler(signal.SIGTERM, task.cancel)
-                coro = Bridge(cfg).run() if args.command == 'run' else observe(cfg, lambda item: print(json.dumps(item), flush=True) if item else None)
+                coro = Bridge(cfg, dry_run=args.dry_run).run() if args.command == 'run' else observe(cfg, lambda item: print(json.dumps(item), flush=True) if item else None)
                 try:
                     if args.seconds:
                         await asyncio.wait_for(coro, args.seconds)
@@ -479,7 +473,7 @@ def main():
                         await coro
                 except (asyncio.TimeoutError, asyncio.CancelledError):
                     pass
-            with singleton() if args.command == 'run' else contextlib.nullcontext():
+            with singleton() if args.command == 'run' and not args.dry_run else contextlib.nullcontext():
                 asyncio.run(execute())
     except KeyboardInterrupt:
         return 0

@@ -40,15 +40,15 @@ class Events(unittest.TestCase):
         bridge=k.Bridge(k.config()); bridge.ready=True
         bridge.receive(('selectButton',(1,)))
         for i in range(100): bridge.receive(('hoverButton',(i,)))
-        self.assertEqual(bridge.queue.qsize(),1)
-        self.assertEqual(bridge.queue.get_nowait()[1:],(0,1))
+        self.assertEqual(len(bridge.scheduler.pending),1)
+        self.assertEqual(bridge.scheduler.pending['kando'].rule.pulses,((0,0),))
         bridge.receive(('hoverButton',(200,)))
         bridge.receive(None)
-        self.assertTrue(bridge.queue.empty())
+        self.assertFalse(bridge.scheduler.pending)
 
     def test_no_buffering_when_disconnected(self):
         bridge=k.Bridge(k.config()); bridge.receive(('hoverButton',(1,)))
-        self.assertTrue(bridge.queue.empty())
+        self.assertFalse(bridge.scheduler.pending)
 
     def test_config_validation(self):
         with tempfile.TemporaryDirectory() as d:
@@ -192,7 +192,8 @@ class AsyncTests(unittest.IsolatedAsyncioTestCase):
             for _ in range(100):
                 if bridge.ready: break
                 await asyncio.sleep(.001)
-            bridge.queue.put_nowait((time.monotonic()-10,4,0))
+            bridge.receive(('hoverButton',(99,)))
+            bridge.scheduler.pending['kando'].created -= 10
             await asyncio.sleep(.02)
             self.assertEqual(fake.times,[])
             bridge.receive(('hoverButton',(1,)))

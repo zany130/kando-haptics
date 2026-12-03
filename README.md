@@ -2,6 +2,12 @@
 
 A small Linux bridge from Kando IPC API v2 to MX Master 4 transient haptic playback over a Logitech Bolt C548 receiver. Tested on Bazzite KDE Wayland alongside Solaar Flatpak. Python 3.11+ and one isolated dependency (`websockets`) are required.
 
+## Optional desktop feedback
+
+The same daemon can observe KDE notifications and desktop interactions: window/app switching, pointer monitor crossings, virtual desktops, tiling, and maximization/restoration. All new integrations default off. Configurable waveforms and bounded multi-pulse patterns share the original HID++ backend, with Kando feedback prioritized by default.
+
+See [setup, configuration, privacy, removal and limitations](docs/DESKTOP.md), the fully commented [example configuration](config.example.toml), and the [source research and attribution](docs/RESEARCH.md). Notification delivery does not guarantee a visible popup; DND suppression is conservative. No new mouse manager or independent hardware backend is introduced.
+
 ## Quick start
 
 Clone the repository and create its isolated environment:
@@ -45,7 +51,7 @@ Configuration is read at startup; restart to apply edits. `[effects]` replaces t
 
 Use an effect name or numeric ID reported by `probe`. The bridge reads the device's supported-waveform mask and refuses unsupported effects. It never enables haptics or changes intensity: existing mouse settings remain authoritative. If haptics are disabled in Solaar, playback may be acknowledged without a felt pulse.
 
-The default 45 ms minimum interval applies after each acknowledged pulse. The pending event queue holds only one item, gives selection priority over hover, and expires events after 180 ms. Consecutive identical interactions are deduplicated; returning to an item after moving elsewhere can pulse again. There is no retry of a timed-out playback because the mouse may already have played it.
+The default 45 ms minimum interval applies after each acknowledged pulse. The scheduler keeps one pending item per source plus one active pattern, gives selection priority over hover by default, and expires Kando events after 180 ms. Consecutive identical interactions are deduplicated; returning to an item after moving elsewhere can pulse again. There is no retry of a timed-out playback because the mouse may already have played it.
 
 ## Device discovery and coexistence
 
@@ -98,7 +104,7 @@ No system-wide installation or administrator access is part of this workflow. Th
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
-Tests use simulated HID report exchanges and a real local WebSocket server, without sending hardware commands. Local socket access is necessary. See `VALIDATION.md` for live evidence and limitations.
+Tests use simulated HID report exchanges, a real local WebSocket server and optional disposable D-Bus services, without sending hardware commands. Local socket access is necessary. See `VALIDATION.md` for live evidence and limitations.
 
 ## Verified protocol sources
 
@@ -110,3 +116,7 @@ Tests use simulated HID report exchanges and a real local WebSocket server, with
 - [Linux hidraw implementation](https://github.com/torvalds/linux/blob/master/drivers/hid/hidraw.c): per-open input queues in `hidraw_report_event`.
 
 This project is an independent implementation, not a bundled copy of Solaar. Licensed under the [MIT license](LICENSE). Current support is deliberately limited to the tested Bolt model, not Bluetooth or all Logitech receivers.
+
+## Development transparency
+
+This personal utility was developed and extended with assistance from OpenAI Codex. Source review, automated testing, desktop API observations and user-confirmed hardware tests are recorded separately in the validation notes; AI assistance is not a substitute for those checks. It remains intentionally small: no remapping, profiles, GUI or plugin system. The goal is to retire it when standardized kernel/desktop haptic support makes it unnecessary.
