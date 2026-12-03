@@ -1,0 +1,18 @@
+[Unit]
+Description=Kando MX Master 4 haptic feedback
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/kando-haptics
+ExecStart="%h/.local/share/kando-haptics/.venv/bin/python" "%h/.local/share/kando-haptics/kando_haptics.py" --config "%h/.local/share/kando-haptics/config.toml" run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=15
+UMask=0077
+# Do not use PrivateDevices or PrivateNetwork: existing device ACLs and
+# flatpak-enter's existing namespace access are required.
+
+[Install]
+WantedBy=graphical-session.target

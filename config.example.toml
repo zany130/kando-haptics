@@ -1,0 +1,12 @@
+device_name = "MX Master 4"
+min_interval_ms = 45
+max_age_ms = 180
+# ipc_info = "/absolute/path/to/kando/ipc-info.json"
+
+[effects]
+openMenu = "subtle-collision"
+hoverButton = "subtle-collision"
+hoverSubmenu = "subtle-collision"
+openSubmenu = "sharp-state-change"
+selectButton = "sharp-state-change"
+closeMenu = "off"
