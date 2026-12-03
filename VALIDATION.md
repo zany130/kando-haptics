@@ -78,3 +78,7 @@ After the physical test, the original user service was active/running and enable
 No fresh-login test, forced compositor restart, physical receiver unplug/replug, long-duration soak, or cross-desktop testing was performed for this extension. Notification watcher delivery cannot guarantee popup visibility; portal/internal/job paths may not be forwarded. Same-user application identifiers are metadata, not an authentication guarantee. Actual KWin sender identity is checked; no general-purpose effect-trigger D-Bus API is exposed.
 
 The desktop extension was developed and reviewed on `feature/desktop-haptics`; publication was authorized after the physical test. New desktop integrations remain off by default in the shared example configuration. The project remains MIT; no third-party source was copied. See `docs/RESEARCH.md` for the seven inspected projects, source/history evidence, licensing and rejected approaches. OpenAI Codex assistance is disclosed in README.
+
+## Deployment follow-up: multiple Kando Flatpak instances
+
+During the authorized installation, two Kando Flatpak instances existed but only one owned the advertised IPC listener. Entering the app ID selected the wrong namespace. The observer now enumerates instance IDs and tries each namespace, cleaning up unsuccessful observer subprocesses. A live read-only connection then succeeded without closing either Kando instance. Three regression tests cover candidate filtering, fallback to a reachable instance, cancellation, and no-instance failure. The complete suite now passes 50 tests.

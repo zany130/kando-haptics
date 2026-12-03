@@ -226,10 +226,10 @@ class Gate:
         return self.cfg['effects'].get(interaction)
 
 
-async def relay(uri, callback):
+async def relay_instance(uri, callback, instance):
     script = Path(__file__).with_name('flatpak_observer.js').read_text()
     process = await asyncio.create_subprocess_exec(
-        'flatpak', 'enter', 'menu.kando.Kando', '/usr/bin/env',
+        'flatpak', 'enter', instance, '/usr/bin/env',
         'ELECTRON_RUN_AS_NODE=1', '/app/bin/kando', '-e', script, uri,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=32768)
     ready = False
@@ -257,6 +257,48 @@ async def relay(uri, callback):
                 with contextlib.suppress(ProcessLookupError):
                     process.kill()
                 await process.wait()
+
+
+def kando_instances(output):
+    result = []
+    for line in output.splitlines():
+        fields = line.split()
+        if len(fields) == 2 and fields[0] == 'menu.kando.Kando' and fields[1].isdigit():
+            if fields[1] not in result:
+                result.append(fields[1])
+    return result
+
+
+async def running_kando_instances():
+    process = await asyncio.create_subprocess_exec(
+        'flatpak', 'ps', '--columns=application,instance',
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    try:
+        output, _ = await asyncio.wait_for(process.communicate(), 3)
+        if process.returncode:
+            raise OSError('Cannot enumerate Kando Flatpak instances')
+        return kando_instances(output.decode('utf-8', errors='replace'))
+    finally:
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
+
+
+async def relay(uri, callback):
+    instances = await running_kando_instances()
+    if not instances:
+        raise OSError('Kando Flatpak is not running')
+    for instance in instances:
+        try:
+            await relay_instance(uri, callback, instance)
+        except (OSError, ValueError):
+            # The app ID is ambiguous if another Kando instance has no IPC server.
+            # Probe each namespace; relay_instance cleans up its subprocess.
+            continue
+        finally:
+            callback(None)
+    raise OSError('No running Kando Flatpak instance accepted the IPC connection')
 
 
 async def direct(uri, callback):

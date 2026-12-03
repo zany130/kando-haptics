@@ -8,7 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 import kando_haptics as k
 
@@ -130,6 +130,27 @@ class Protocol(unittest.TestCase):
 
 
 class AsyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_flatpak_multiple_instances_try_reachable_namespace(self):
+        attempted=[]; callbacks=[]
+        async def fake_relay(uri, callback, instance):
+            attempted.append(instance)
+            if instance=='111': raise OSError('No IPC listener')
+            callback(('openMenu',()))
+            raise asyncio.CancelledError
+        with patch.object(k,'running_kando_instances',AsyncMock(return_value=['111','222'])), patch.object(k,'relay_instance',fake_relay):
+            with self.assertRaises(asyncio.CancelledError): await k.relay('ws://127.0.0.1:1234',callbacks.append)
+        self.assertEqual(attempted,['111','222'])
+        self.assertIn(('openMenu',()),callbacks)
+        self.assertEqual(callbacks[-1],None)
+
+    async def test_flatpak_instance_list_filters_other_apps(self):
+        output='Application Instance\nmenu.kando.Kando 111\nother.app 222\nmenu.kando.Kando 111\nmenu.kando.Kando invalid\nmenu.kando.Kando 333\n'
+        self.assertEqual(k.kando_instances(output),['111','333'])
+
+    async def test_flatpak_no_instances_is_recoverable(self):
+        with patch.object(k,'running_kando_instances',AsyncMock(return_value=[])):
+            with self.assertRaises(OSError): await k.relay('ws://127.0.0.1:1234',lambda x:None)
+
     async def test_actual_websocket_subscription(self):
         from websockets.asyncio.server import serve
         subscribed=[]; events=[]

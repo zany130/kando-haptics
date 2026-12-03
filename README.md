@@ -33,10 +33,10 @@ The tested Kando Flatpak has `shared=ipc` but not `shared=network`. Its WebSocke
 In default `transport = "auto"`, the bridge first tries host loopback. If unavailable, it launches a read-only observer with:
 
 ```
-flatpak enter menu.kando.Kando /usr/bin/env ELECTRON_RUN_AS_NODE=1 /app/bin/kando -e <bundled observer source> <loopback URL>
+flatpak enter <running-instance-id> /usr/bin/env ELECTRON_RUN_AS_NODE=1 /app/bin/kando -e <bundled observer source> <loopback URL>
 ```
 
-This uses Kando's existing Node/WebSocket runtime and network namespace. It grants no permissions and changes no app configuration. The observer only sends `start-observing` and forwards bounded JSON events through stdout. Kando must already be running. The tested runtime is Node 24.21.0; builds that disable Electron's Node mode or lack global WebSocket are unsupported by this fallback. Use `transport = "direct"` for native Kando, or `"flatpak"` to skip the initial host connection attempt.
+This uses Kando's existing Node/WebSocket runtime and network namespace. It grants no permissions and changes no app configuration. The observer only sends `start-observing` and forwards bounded JSON events through stdout. Kando must already be running. The bridge enumerates its running Flatpak instances and tries their namespaces, so a second instance without an IPC listener does not prevent connection. The tested runtime is Node 24.21.0; builds that disable Electron's Node mode or lack global WebSocket are unsupported by this fallback. Use `transport = "direct"` for native Kando, or `"flatpak"` to skip the initial host connection attempt.
 
 Both transports reread the IPC file when reconnecting and require API version 2. They never open a menu or execute a menu action. The observer subprocess is terminated on shutdown.
 
